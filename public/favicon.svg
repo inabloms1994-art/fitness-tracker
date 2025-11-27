@@ -1,0 +1,1635 @@
+import React, { useState, useEffect, useMemo } from 'react';
+import { initializeApp } from 'firebase/app';
+import { getAuth, onAuthStateChanged, signInAnonymously, signInWithCustomToken } from 'firebase/auth';
+import { getFirestore, doc, setDoc, onSnapshot, collection, addDoc, query, deleteDoc, updateDoc, where, getDocs, orderBy } from 'firebase/firestore';
+import { getAnalytics } from "firebase/analytics"; 
+import { LineChart, Line, BarChart, Bar, AreaChart, Area, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer, Cell } from 'recharts';
+import { Settings, Edit2, Trash2, ChevronRight, ChevronDown, Plus, Activity, Calendar, Save, X, Filter, Sparkles, Zap, BarChart2, Wand2, Eye, Check, TrendingUp, Trophy, Layers, ArrowDown, Download } from 'lucide-react';
+
+// --- Constants ---
+const BODY_REGIONS = [
+  'Großer Brustmuskel',
+  'Vorderer Deltamuskel',
+  'Seitlicher Deltamuskel',
+  'Hinterer Deltamuskel',
+  'Sägemuskel',
+  'Schräger Bauchmuskel',
+  'Gerader Bauchmuskel',
+  'Bizeps (Zweiköpfiger Armmuskel)',
+  'Trizeps (Dreiköpfiger Armmuskel)',
+  'Hand- und Fingerbeuger',
+  'Hand- und Fingerstrecker',
+  'Quadrizeps (Vierköpfiger Schenkelmuskel)',
+  'Adduktoren (Schenkelanzieher)',
+  'Vorderer Schienbeinmuskel',
+  'Trapezmuskel',
+  'Rundmuskel',
+  'Latissimus (Großer Rückenmuskel)',
+  'Großer Gesäßmuskel',
+  'Zweiköpfiger Schenkelbeuger',
+  'Halbsehnenmuskel',
+  'Zwillingswadenmuskel'
+];
+
+const REGION_COLORS = {
+  'Großer Brustmuskel': '#FF6B6B',
+  'Vorderer Deltamuskel': '#4ECDC4',
+  'Seitlicher Deltamuskel': '#45B7D1',
+  'Hinterer Deltamuskel': '#26C6DA',
+  'Sägemuskel': '#F7B731',
+  'Schräger Bauchmuskel': '#FA8231',
+  'Gerader Bauchmuskel': '#EB3B5A',
+  'Bizeps (Zweiköpfiger Armmuskel)': '#A55EEA',
+  'Trizeps (Dreiköpfiger Armmuskel)': '#8854D0',
+  'Hand- und Fingerbeuger': '#778BEB',
+  'Hand- und Fingerstrecker': '#786FA6',
+  'Quadrizeps (Vierköpfiger Schenkelmuskel)': '#20BF6B',
+  'Adduktoren (Schenkelanzieher)': '#0FB9B1',
+  'Vorderer Schienbeinmuskel': '#26DE81',
+  'Trapezmuskel': '#3867D6',
+  'Rundmuskel': '#4B7BEC',
+  'Latissimus (Großer Rückenmuskel)': '#2D98DA',
+  'Großer Gesäßmuskel': '#F19066',
+  'Zweiköpfiger Schenkelbeuger': '#1DD1A1',
+  'Halbsehnenmuskel': '#10AC84',
+  'Zwillingswadenmuskel': '#5758BB'
+};
+
+// Simplified SVG Paths for Body Map (Abstract Representation)
+const MUSCLE_PATHS = {
+    // FRONT VIEW
+    'Großer Brustmuskel': { view: 'front', d: 'M 85 55 Q 95 65 100 65 Q 105 65 115 55 Q 110 75 100 75 Q 90 75 85 55 Z' },
+    'Vorderer Deltamuskel': { view: 'front', d: 'M 75 50 Q 80 45 85 55 Q 80 65 75 60 Z M 125 50 Q 120 45 115 55 Q 120 65 125 60 Z' },
+    'Seitlicher Deltamuskel': { view: 'front', d: 'M 70 52 Q 75 48 75 60 Q 70 65 68 58 Z M 130 52 Q 125 48 125 60 Q 130 65 132 58 Z' },
+    'Sägemuskel': { view: 'front', d: 'M 85 75 Q 88 85 90 80 M 115 75 Q 112 85 110 80' },
+    'Schräger Bauchmuskel': { view: 'front', d: 'M 85 80 Q 90 100 85 110 L 92 110 Q 95 100 92 80 Z M 115 80 Q 110 100 115 110 L 108 110 Q 105 100 108 80 Z' },
+    'Gerader Bauchmuskel': { view: 'front', d: 'M 92 75 Q 100 75 108 75 L 108 110 Q 100 112 92 110 Z' },
+    'Bizeps (Zweiköpfiger Armmuskel)': { view: 'front', d: 'M 72 65 Q 78 75 70 85 L 65 82 Q 70 75 72 65 Z M 128 65 Q 122 75 130 85 L 135 82 Q 130 75 128 65 Z' },
+    'Hand- und Fingerbeuger': { view: 'front', d: 'M 65 90 L 60 110 L 70 110 L 70 90 Z M 135 90 L 140 110 L 130 110 L 130 90 Z' },
+    'Quadrizeps (Vierköpfiger Schenkelmuskel)': { view: 'front', d: 'M 85 115 Q 75 140 80 165 L 95 165 Q 100 140 95 115 Z M 115 115 Q 125 140 120 165 L 105 165 Q 100 140 105 115 Z' },
+    'Adduktoren (Schenkelanzieher)': { view: 'front', d: 'M 95 120 L 95 150 L 98 120 Z M 105 120 L 105 150 L 102 120 Z' },
+    'Vorderer Schienbeinmuskel': { view: 'front', d: 'M 82 175 L 80 210 L 88 210 L 88 175 Z M 118 175 L 120 210 L 112 210 L 112 175 Z' },
+    // BACK VIEW
+    'Trapezmuskel': { view: 'back', d: 'M 90 45 L 110 45 L 105 65 L 95 65 Z M 100 45 L 100 35' },
+    'Hinterer Deltamuskel': { view: 'back', d: 'M 75 50 Q 80 55 85 52 Z M 125 50 Q 120 55 115 52 Z' },
+    'Rundmuskel': { view: 'back', d: 'M 85 55 L 80 65 L 88 60 Z M 115 55 L 120 65 L 112 60 Z' },
+    'Latissimus (Großer Rückenmuskel)': { view: 'back', d: 'M 90 65 L 110 65 L 105 95 L 95 95 Z M 85 65 L 90 65 L 95 95 L 88 80 Z M 115 65 L 110 65 L 105 95 L 112 80 Z' },
+    'Trizeps (Dreiköpfiger Armmuskel)': { view: 'back', d: 'M 72 60 Q 65 70 70 80 Z M 128 60 Q 135 70 130 80 Z' },
+    'Hand- und Fingerstrecker': { view: 'back', d: 'M 65 90 L 62 110 L 72 110 Z M 135 90 L 138 110 L 128 110 Z' },
+    'Großer Gesäßmuskel': { view: 'back', d: 'M 85 110 Q 80 125 98 130 L 98 110 Z M 115 110 Q 120 125 102 130 L 102 110 Z' },
+    'Zweiköpfiger Schenkelbeuger': { view: 'back', d: 'M 82 135 L 80 165 L 90 165 L 90 135 Z M 118 135 L 120 165 L 110 165 L 110 135 Z' },
+    'Halbsehnenmuskel': { view: 'back', d: 'M 90 135 L 90 165 L 95 165 L 95 135 Z M 110 135 L 110 165 L 105 165 L 105 135 Z' },
+    'Zwillingswadenmuskel': { view: 'back', d: 'M 82 175 Q 75 185 82 195 Q 90 185 82 175 Z M 118 175 Q 125 185 118 195 Q 110 185 118 175 Z' },
+};
+
+// --- API Setup (Lokal) ---
+// Dein persönlicher Gemini API Key:
+const localApiKey = "AIzaSyDAGZqBF6uKdVdBgo88Xn8Ux3e4IVRsRSA"; 
+
+// In der Vorschau nutzen wir einen bereitgestellten Key, lokal deinen eigenen:
+const apiKey = typeof __google_ai_api_key !== 'undefined' ? __google_ai_api_key : localApiKey;
+
+
+// --- Firebase Init ---
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+
+// DEINE EIGENE FIREBASE CONFIG:
+const localFirebaseConfig = {
+  apiKey: "AIzaSyAThe1r8t3dy2N7PI3DWs8hFD3WRfZXvjc",
+  authDomain: "fittness-tracker-59dca.firebaseapp.com",
+  projectId: "fittness-tracker-59dca",
+  storageBucket: "fittness-tracker-59dca.firebasestorage.app",
+  messagingSenderId: "914004597002",
+  appId: "1:914004597002:web:695c8fa744953b55a342f3",
+  measurementId: "G-B1JWG2FWPG"
+};
+
+// Logik: Nutze die Konfiguration der Chat-Umgebung (falls vorhanden) ODER deine lokale Config
+const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : localFirebaseConfig;
+
+const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+const app = initializeApp(firebaseConfig);
+
+// Initialize Analytics (optional, but prepared)
+let analytics;
+if (typeof window !== 'undefined') {
+  try {
+    analytics = getAnalytics(app);
+  } catch (e) {
+    console.log("Analytics init skipped or failed (ok in some envs)");
+  }
+}
+
+const auth = getAuth(app);
+const db = getFirestore(app);
+
+// --- Component: Body Map Visualizer (Multi-Select Support) ---
+const BodyMap = ({ activeRegions }) => {
+    const frontMuscles = activeRegions.filter(r => MUSCLE_PATHS[r]?.view === 'front');
+    const backMuscles = activeRegions.filter(r => MUSCLE_PATHS[r]?.view === 'back');
+
+    const BodySvg = ({ view, highlightedMuscles }) => (
+        <div className="flex flex-col items-center">
+            <div className="relative w-32 h-48 sm:w-40 sm:h-64">
+                <svg viewBox="0 0 200 250" className="w-full h-full">
+                    <path d="M 100 20 Q 115 20 115 35 Q 115 45 110 45 L 135 55 L 140 90 L 130 115 L 120 115 L 125 140 L 125 220 L 105 220 L 105 150 L 95 150 L 95 220 L 75 220 L 75 140 L 80 115 L 70 115 L 60 90 L 65 55 L 90 45 Q 85 45 85 35 Q 85 20 100 20" 
+                          fill="#f3f4f6" stroke="#d1d5db" strokeWidth="2" />
+                    <line x1="100" y1="45" x2="100" y2="115" stroke="#e5e7eb" strokeWidth="1" />
+                    <line x1="65" y1="115" x2="135" y2="115" stroke="#e5e7eb" strokeWidth="1" />
+                    {highlightedMuscles.map(region => {
+                        const data = MUSCLE_PATHS[region];
+                        return (
+                            <path 
+                                key={region} 
+                                d={data.d} 
+                                fill={REGION_COLORS[region] || '#8884d8'} 
+                                stroke="none" 
+                                className="animate-pulse" 
+                            />
+                        );
+                    })}
+                </svg>
+                <span className="absolute bottom-1 right-0 left-0 text-center text-[10px] font-bold text-gray-400 uppercase tracking-wider">
+                    {view === 'front' ? 'Vorderseite' : 'Rückseite'}
+                </span>
+            </div>
+        </div>
+    );
+
+    return (
+        <div className="bg-white p-6 rounded-2xl shadow-2xl border border-gray-100 max-w-lg mx-auto animate-in fade-in zoom-in duration-300">
+            <h3 className="text-lg font-bold mb-4 text-gray-800 text-center flex items-center justify-center gap-2">
+                <Eye size={20} className="text-purple-500" />
+                Fokus-Übersicht
+            </h3>
+            
+            <div className="flex justify-center gap-4 sm:gap-8">
+                {(frontMuscles.length > 0 || backMuscles.length === 0) && (
+                    <BodySvg view="front" highlightedMuscles={frontMuscles} />
+                )}
+                {backMuscles.length > 0 && (
+                    <BodySvg view="back" highlightedMuscles={backMuscles} />
+                )}
+            </div>
+            <div className="mt-4 text-center">
+                <div className="flex flex-wrap justify-center gap-2">
+                    {activeRegions.map(r => (
+                        <span key={r} className="text-[10px] px-2 py-1 rounded-full bg-gray-100 text-gray-600 border border-gray-200">
+                            {r}
+                        </span>
+                    ))}
+                </div>
+            </div>
+        </div>
+    );
+};
+
+// --- Main App ---
+export default function App() {
+  const [userId, setUserId] = useState(null);
+  const [isAuthReady, setIsAuthReady] = useState(false);
+  
+  // Data States
+  const [exercises, setExercises] = useState([]);
+  const [trainings, setTrainings] = useState([]);
+  const [profileData, setProfileData] = useState({
+    height: '',
+    weight: '',
+    dateOfBirth: '',
+    gender: 'Männlich',
+    bodyFat: ''
+  });
+  const [profileHistory, setProfileHistory] = useState([]);
+
+  // UI States
+  const [newExercise, setNewExercise] = useState({ name: '', category: 'Kraftsport', regions: [] });
+  const [loggedTraining, setLoggedTraining] = useState({
+    exerciseId: '',
+    weight: '',
+    reps: '',
+    sets: '',
+    distance: '',
+    pace: '',
+    duration: '',
+    date: new Date().toISOString().slice(0, 10)
+  });
+  
+  // New States for Detailed Logging
+  const [isDetailedLogging, setIsDetailedLogging] = useState(false);
+  const [detailedSets, setDetailedSets] = useState([]);
+
+  const [loading, setLoading] = useState(true);
+  
+  // AI States
+  const [aiFeedback, setAiFeedback] = useState(null);
+  const [isAiLoading, setIsAiLoading] = useState(false);
+  const [isSuggestingRegions, setIsSuggestingRegions] = useState(false);
+  
+  // Edit & Selection States
+  const [editingTrainingId, setEditingTrainingId] = useState(null);
+  const [editFormData, setEditFormData] = useState({});
+  const [selectedChartExerciseId, setSelectedChartExerciseId] = useState('');
+  const [editingExerciseId, setEditingExerciseId] = useState(null);
+  const [editingExerciseName, setEditingExerciseName] = useState('');
+  const [editingExerciseRegions, setEditingExerciseRegions] = useState([]);
+  
+  // Delete Confirmation State
+  const [deleteConfirmationId, setDeleteConfirmationId] = useState(null);
+  
+  // Visualizer State
+  const [showBodyMap, setShowBodyMap] = useState(false);
+
+  // Analysis State
+  const [analysisTimeRange, setAnalysisTimeRange] = useState('1M');
+  const [analysisType, setAnalysisType] = useState('EXERCISE');
+  
+  // History Filter State
+  const [historyFilterExerciseId, setHistoryFilterExerciseId] = useState('');
+
+  // Section Toggles
+  const [isSettingsOpen, setIsSettingsOpen] = useState(false);
+  const [isProfileOpen, setIsProfileOpen] = useState(false);
+  const [sections, setSections] = useState({
+    overview: true,
+    log: true,
+    charts: false,
+    routine: false,
+    history: false
+  });
+
+  // Pagination
+  const [currentPage, setCurrentPage] = useState(1);
+  const itemsPerPage = 5;
+
+  // --- Auth & Data Fetching ---
+  useEffect(() => {
+    const initAuth = async () => {
+      if (initialAuthToken) {
+        await signInWithCustomToken(auth, initialAuthToken);
+      } else {
+        await signInAnonymously(auth);
+      }
+    };
+    initAuth();
+    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+      if (user) {
+        setUserId(user.uid);
+      }
+      setIsAuthReady(true);
+    });
+    return () => unsubscribeAuth();
+  }, []);
+
+  useEffect(() => {
+    if (!userId) return;
+    
+    // Exercises Listener
+    const exercisesRef = collection(db, 'artifacts', appId, 'users', userId, 'exercises');
+    const unsubscribeExercises = onSnapshot(query(exercisesRef), (snapshot) => {
+      const list = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      setExercises(list);
+    }, (error) => console.error("Exercises Error:", error));
+
+    // Trainings Listener
+    const trainingsRef = collection(db, 'artifacts', appId, 'users', userId, 'trainingSessions');
+    const unsubscribeTrainings = onSnapshot(query(trainingsRef), (snapshot) => {
+      const list = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+      setTrainings(list);
+    }, (error) => console.error("Trainings Error:", error));
+
+    // Profile Listener
+    const profileRef = doc(db, 'artifacts', appId, 'users', userId, 'profile', 'user-profile');
+    const unsubscribeProfile = onSnapshot(profileRef, (docSnap) => {
+      if (docSnap.exists()) {
+        setProfileData(docSnap.data());
+      }
+      setLoading(false);
+    }, (error) => {
+      console.error("Profile Error:", error);
+      setLoading(false);
+    });
+
+    // Profile History Listener
+    const historyRef = collection(db, 'artifacts', appId, 'users', userId, 'profileHistory');
+    const unsubscribeHistory = onSnapshot(query(historyRef), (snapshot) => {
+        const hist = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+        hist.sort((a, b) => new Date(b.date) - new Date(a.date));
+        setProfileHistory(hist);
+    });
+
+    return () => {
+      unsubscribeExercises();
+      unsubscribeTrainings();
+      unsubscribeProfile();
+      unsubscribeHistory();
+    };
+  }, [userId]);
+
+  // --- Helper: Get Active Regions for Visualizer ---
+  const currentVisualizerRegions = useMemo(() => {
+      if (editingExerciseId) {
+          return editingExerciseRegions;
+      } else {
+          return newExercise.regions || [];
+      }
+  }, [editingExerciseId, editingExerciseRegions, newExercise.regions]);
+
+  // --- 1RM & PR Logic ---
+  const calculate1RM = (weight, reps) => {
+      if (!weight || !reps) return 0;
+      return weight * (1 + reps / 30);
+  };
+
+  // Enriched Trainings with PR data
+  const trainingsWithPRs = useMemo(() => {
+      const maxSoFar = {}; 
+      const sorted = [...trainings].sort((a, b) => new Date(a.date) - new Date(b.date));
+      return sorted.map(t => {
+          const ex = exercises.find(e => e.id === t.exerciseId);
+          if (!ex || ex.category !== 'Kraftsport') return t;
+          const oneRM = calculate1RM(t.weight, t.reps);
+          const currentMax = maxSoFar[t.exerciseId] || 0;
+          let isPR = false;
+          if (oneRM > currentMax) {
+              isPR = true;
+              maxSoFar[t.exerciseId] = oneRM;
+          }
+          return { ...t, oneRM, isPR };
+      });
+  }, [trainings, exercises]);
+
+  // --- Derived Data for Overview ---
+  // Updated Grouping Logic for Overview
+  const latestTrainingByExercise = useMemo(() => {
+    const map = {};
+    const latestDates = {};
+
+    // 1. Find latest date for each exercise
+    trainings.forEach(t => {
+      if (!latestDates[t.exerciseId] || new Date(t.date) > new Date(latestDates[t.exerciseId])) {
+        latestDates[t.exerciseId] = t.date;
+      }
+    });
+
+    // 2. Group items for that latest date
+    trainings.forEach(t => {
+      const isLatest = latestDates[t.exerciseId] === t.date;
+      if (isLatest) {
+        if (!map[t.exerciseId]) {
+          map[t.exerciseId] = {
+            ...t,
+            items: [],
+            totalSets: 0
+          };
+        }
+        map[t.exerciseId].items.push(t);
+        map[t.exerciseId].totalSets += (parseInt(t.sets) || 1);
+      }
+    });
+    
+    return map;
+  }, [trainings]);
+
+  // Sort exercises by latest training date (newest first)
+  const sortedStrengthExercises = useMemo(() => {
+      // Changed Filter: Must be 'Kraftsport' AND exist in latestTrainingByExercise map (meaning it has logs)
+      const strength = exercises.filter(ex => ex.category === 'Kraftsport' && latestTrainingByExercise[ex.id]);
+      return strength.sort((a, b) => {
+          const dateA = latestTrainingByExercise[a.id]?.date || '0000-00-00';
+          const dateB = latestTrainingByExercise[b.id]?.date || '0000-00-00';
+          // Sort descending: newest date first
+          if (dateA > dateB) return -1;
+          if (dateA < dateB) return 1;
+          return 0; // fallback to stable sort or name if dates are equal
+      });
+  }, [exercises, latestTrainingByExercise]);
+
+  const sortedEnduranceExercises = useMemo(() => {
+      // Changed Filter: Must be 'Ausdauer' AND exist in latestTrainingByExercise map
+      const endurance = exercises.filter(ex => ex.category === 'Ausdauer' && latestTrainingByExercise[ex.id]);
+      return endurance.sort((a, b) => {
+          const dateA = latestTrainingByExercise[a.id]?.date || '0000-00-00';
+          const dateB = latestTrainingByExercise[b.id]?.date || '0000-00-00';
+          if (dateA > dateB) return -1;
+          if (dateA < dateB) return 1;
+          return 0;
+      });
+  }, [exercises, latestTrainingByExercise]);
+
+  // --- Actions ---
+  const addExercise = async (e) => {
+    e.preventDefault();
+    if (!userId || !newExercise.name) return;
+    try {
+      await addDoc(collection(db, 'artifacts', appId, 'users', userId, 'exercises'), newExercise);
+      setNewExercise({ name: '', category: 'Kraftsport', regions: [] });
+      setShowBodyMap(false);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const toggleRegion = (region) => {
+    const isAlreadySelected = newExercise.regions.includes(region);
+    if (!isAlreadySelected) {
+      setShowBodyMap(true);
+    }
+    setNewExercise(prev => {
+      const currentRegions = prev.regions || [];
+      if (currentRegions.includes(region)) {
+        return { ...prev, regions: currentRegions.filter(r => r !== region) };
+      } else {
+        return { ...prev, regions: [...currentRegions, region] };
+      }
+    });
+  };
+
+  const toggleEditingRegion = (region) => {
+      setShowBodyMap(true);
+      setEditingExerciseRegions(prev => {
+          if (prev.includes(region)) {
+              return prev.filter(r => r !== region);
+          } else {
+              return [...prev, region];
+          }
+      });
+  };
+
+  const saveProfileData = async (e) => {
+    e.preventDefault();
+    if (!userId) return;
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      await setDoc(doc(db, 'artifacts', appId, 'users', userId, 'profile', 'user-profile'), profileData, { merge: true });
+      const existingEntryForToday = profileHistory.find(h => h.date === today);
+      const historyData = {
+          weight: profileData.weight,
+          bodyFat: profileData.bodyFat,
+          gender: profileData.gender,
+          date: today
+      };
+      if (existingEntryForToday) {
+          await setDoc(doc(db, 'artifacts', appId, 'users', userId, 'profileHistory', existingEntryForToday.id), historyData, { merge: true });
+      } else {
+          await addDoc(collection(db, 'artifacts', appId, 'users', userId, 'profileHistory'), historyData);
+      }
+      setIsSettingsOpen(false);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const exportData = () => {
+    if (!trainings.length) return;
+
+    // Header for CSV
+    const headers = ['Datum', 'Übung', 'Kategorie', 'Gewicht (kg)', 'Wiederholungen', 'Sätze', 'Distanz (km)', 'Dauer (min)', 'Pace', '1RM (est)', 'Ist PR?'];
+
+    // Generate rows
+    const rows = trainings.map(t => {
+      const ex = exercises.find(e => e.id === t.exerciseId);
+      const oneRM = calculate1RM(t.weight, t.reps).toFixed(1);
+      // PR logic here would ideally need the enriched "trainingsWithPRs" array if we want to export the PR status correctly as stored/calculated in memory
+      // Using basic data for now
+      return [
+        t.date,
+        ex ? ex.name : 'Unbekannt',
+        ex ? ex.category : '-',
+        t.weight || '',
+        t.reps || '',
+        t.sets || '',
+        t.distance || '',
+        t.duration || '',
+        t.pace || '',
+        oneRM,
+        // Note: PR status is dynamic based on history, so we skip it or need to recalculate. 
+        // Simpler to just export raw data.
+        ''
+      ].join(';');
+    });
+
+    const csvContent = '\uFEFF' + [headers.join(';'), ...rows].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `fittrack_export_${new Date().toISOString().slice(0,10)}.csv`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+  };
+
+  const deleteTrainingSession = async (id) => {
+    if (!userId) return;
+    try {
+      await deleteDoc(doc(db, 'artifacts', appId, 'users', userId, 'trainingSessions', id));
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const startEditingTraining = (training) => {
+    setEditingTrainingId(training.id);
+    // Deep copy to properly handle items array
+    if (training.items) {
+         setEditFormData(JSON.parse(JSON.stringify(training)));
+    } else {
+         setEditFormData({ ...training });
+    }
+  };
+
+  const cancelEditingTraining = () => {
+    setEditingTrainingId(null);
+    setEditFormData({});
+  };
+
+  const updateGroupItem = (index, field, value) => {
+      const newItems = [...(editFormData.items || [])];
+      if(newItems[index]) {
+          newItems[index] = { ...newItems[index], [field]: value };
+          setEditFormData({ ...editFormData, items: newItems });
+      }
+  };
+
+  const updateTrainingSession = async (e) => {
+    e.preventDefault();
+    if (!userId || !editingTrainingId) return;
+    
+    try {
+        if (editFormData.items && editFormData.items.length > 0) {
+            // Group Update: Update all items in the group
+            const updatePromises = editFormData.items.map(item => {
+                const data = { ...item };
+                
+                // Sync date from main form if changed
+                if (editFormData.date) data.date = editFormData.date;
+                
+                // Parse numbers
+                if (data.weight) data.weight = parseFloat(data.weight);
+                if (data.reps) data.reps = parseInt(data.reps);
+                if (data.sets) data.sets = parseInt(data.sets);
+                if (data.distance) data.distance = parseFloat(data.distance);
+                if (data.duration) data.duration = parseFloat(data.duration);
+                
+                // Clean up wrapper props that shouldn't be persisted on individual docs
+                delete data.items; 
+                delete data.totalSets;
+                delete data.hasPR;
+                
+                return setDoc(doc(db, 'artifacts', appId, 'users', userId, 'trainingSessions', item.id), data, { merge: true });
+            });
+            await Promise.all(updatePromises);
+        } else {
+            // Single Update
+            const dataToSave = { ...editFormData };
+            if (dataToSave.weight) dataToSave.weight = parseFloat(dataToSave.weight);
+            if (dataToSave.reps) dataToSave.reps = parseInt(dataToSave.reps);
+            if (dataToSave.sets) dataToSave.sets = parseInt(dataToSave.sets);
+            if (dataToSave.distance) dataToSave.distance = parseFloat(dataToSave.distance);
+            if (dataToSave.duration) dataToSave.duration = parseFloat(dataToSave.duration);
+            
+            // Clean up wrapper props if present
+            delete dataToSave.items;
+            delete dataToSave.totalSets;
+            delete dataToSave.hasPR;
+
+            await setDoc(doc(db, 'artifacts', appId, 'users', userId, 'trainingSessions', editingTrainingId), dataToSave, { merge: true });
+        }
+        
+        setEditingTrainingId(null);
+        setEditFormData({});
+    } catch (err) {
+        console.error(err);
+    }
+  };
+
+  const handleLogExerciseSelect = (e) => {
+    const selectedId = e.target.value;
+    const currentData = { ...loggedTraining, exerciseId: selectedId };
+    
+    // Reset detailed mode when switching exercises
+    setIsDetailedLogging(false);
+    setDetailedSets([]);
+
+    if (selectedId) {
+        const history = trainings.filter(t => t.exerciseId === selectedId);
+        const latest = history.sort((a, b) => new Date(b.date) - new Date(a.date))[0];
+        if (latest) {
+            currentData.weight = latest.weight !== undefined ? latest.weight : '';
+            currentData.reps = latest.reps !== undefined ? latest.reps : '';
+            currentData.sets = latest.sets !== undefined ? latest.sets : '';
+            currentData.distance = latest.distance !== undefined ? latest.distance : '';
+            currentData.duration = latest.duration !== undefined ? latest.duration : '';
+            currentData.pace = latest.pace !== undefined ? latest.pace : '';
+        } else {
+            currentData.weight = '';
+            currentData.reps = '';
+            currentData.sets = '';
+            currentData.distance = '';
+            currentData.duration = '';
+            currentData.pace = '';
+        }
+    } else {
+        currentData.weight = '';
+        currentData.reps = '';
+        currentData.sets = '';
+        currentData.distance = '';
+        currentData.duration = '';
+        currentData.pace = '';
+    }
+    setLoggedTraining(currentData);
+  };
+
+  // Handle detailed set changes
+  const updateDetailedSet = (index, field, value) => {
+      const newSets = [...detailedSets];
+      newSets[index] = { ...newSets[index], [field]: value };
+      setDetailedSets(newSets);
+  };
+
+  const toggleDetailedLogging = () => {
+      const setsCount = parseInt(loggedTraining.sets) || 1;
+      
+      if (!isDetailedLogging) {
+          // Switching TO detailed mode
+          // Initialize array with current values
+          const newSets = Array(setsCount).fill(null).map(() => ({
+              weight: loggedTraining.weight,
+              reps: loggedTraining.reps
+          }));
+          setDetailedSets(newSets);
+      }
+      setIsDetailedLogging(!isDetailedLogging);
+  };
+
+  // Sync detailed sets count when main set count changes while in detailed mode
+  useEffect(() => {
+      if (isDetailedLogging) {
+          const setsCount = parseInt(loggedTraining.sets) || 1;
+          setDetailedSets(prev => {
+              if (prev.length === setsCount) return prev;
+              if (prev.length < setsCount) {
+                  // Add sets
+                  const added = Array(setsCount - prev.length).fill(null).map(() => ({
+                      weight: prev[prev.length - 1]?.weight || loggedTraining.weight,
+                      reps: prev[prev.length - 1]?.reps || loggedTraining.reps
+                  }));
+                  return [...prev, ...added];
+              } else {
+                  // Remove sets
+                  return prev.slice(0, setsCount);
+              }
+          });
+      }
+  }, [loggedTraining.sets, isDetailedLogging]);
+
+
+  const logTrainingSession = async (e) => {
+    e.preventDefault();
+    if (!userId || !loggedTraining.exerciseId) return;
+    
+    const category = exercises.find(ex => ex.id === loggedTraining.exerciseId)?.category;
+    let baseData = { ...loggedTraining };
+    
+    // Clean up base data based on category
+    if (category === 'Kraftsport') {
+      delete baseData.distance; delete baseData.pace; delete baseData.duration;
+    } else {
+      delete baseData.weight; delete baseData.reps; delete baseData.sets;
+      if (baseData.distance) baseData.distance = parseFloat(baseData.distance);
+      if (baseData.duration) baseData.duration = parseFloat(baseData.duration);
+    }
+
+    try {
+      if (isDetailedLogging && category === 'Kraftsport') {
+          // Log each set individually
+          const promises = detailedSets.map(set => {
+              let setData = { ...baseData };
+              setData.sets = 1; // Each entry is 1 set
+              if (set.weight) setData.weight = parseFloat(set.weight);
+              if (set.reps) setData.reps = parseInt(set.reps);
+              return addDoc(collection(db, 'artifacts', appId, 'users', userId, 'trainingSessions'), setData);
+          });
+          await Promise.all(promises);
+      } else {
+          // Standard logging
+          if (baseData.weight) baseData.weight = parseFloat(baseData.weight);
+          if (baseData.reps) baseData.reps = parseInt(baseData.reps);
+          if (baseData.sets) baseData.sets = parseInt(baseData.sets);
+          await addDoc(collection(db, 'artifacts', appId, 'users', userId, 'trainingSessions'), baseData);
+      }
+
+      setLoggedTraining({
+        exerciseId: '', weight: '', reps: '', sets: '', distance: '', pace: '', duration: '',
+        date: loggedTraining.date 
+      });
+      setIsDetailedLogging(false);
+      setDetailedSets([]);
+      setCurrentPage(1);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const toggleTrainingForToday = async (exerciseId) => {
+    if (!userId || !exerciseId) return;
+    const today = new Date().toISOString().slice(0, 10);
+    
+    // Find all existing records for today for this exercise
+    const existingDocs = trainings.filter(t => t.exerciseId === exerciseId && t.date === today);
+    
+    if (existingDocs.length > 0) {
+        // Delete all found docs (toggle off)
+        await Promise.all(existingDocs.map(doc => deleteTrainingSession(doc.id)));
+    } else {
+        // Create new records based on latest session (toggle on)
+        const latestWrapper = latestTrainingByExercise[exerciseId];
+        if (!latestWrapper) return;
+
+        // If it's a grouped entry (has items), copy all items
+        if (latestWrapper.items && latestWrapper.items.length > 0) {
+            const promises = latestWrapper.items.map(item => {
+                const { id, ...data } = item; // exclude ID
+                data.date = today;
+                return addDoc(collection(db, 'artifacts', appId, 'users', userId, 'trainingSessions'), data);
+            });
+            await Promise.all(promises);
+        } else {
+            // Fallback for single entry if structure differs
+            const { id, items, totalSets, hasPR, ...data } = latestWrapper;
+            data.date = today;
+            await addDoc(collection(db, 'artifacts', appId, 'users', userId, 'trainingSessions'), data);
+        }
+    }
+  };
+
+  const updateExercise = async (id, newName, newRegions) => {
+    if (!userId || !newName) return;
+    try {
+      await updateDoc(doc(db, 'artifacts', appId, 'users', userId, 'exercises', id), { 
+          name: newName,
+          regions: newRegions
+      });
+      setEditingExerciseId(null);
+      setShowBodyMap(false);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const startEditingExercise = (exercise) => {
+      setEditingExerciseId(exercise.id);
+      setEditingExerciseName(exercise.name);
+      setEditingExerciseRegions(exercise.regions || []);
+  };
+
+  const performDeleteExercise = async (id) => {
+    if (!userId) return;
+    try {
+      const q = query(collection(db, 'artifacts', appId, 'users', userId, 'trainingSessions'), where('exerciseId', '==', id));
+      const snap = await getDocs(q);
+      await Promise.all(snap.docs.map(d => deleteDoc(d.ref)));
+      await deleteDoc(doc(db, 'artifacts', appId, 'users', userId, 'exercises', id));
+      setDeleteConfirmationId(null);
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  // NEW: Delete multiple trainings (for grouped sets)
+  const performDeleteTrainingGroup = async (ids) => {
+      if (!userId || !ids.length) return;
+      try {
+          await Promise.all(ids.map(id => deleteDoc(doc(db, 'artifacts', appId, 'users', userId, 'trainingSessions', id))));
+          setDeleteConfirmationId(null);
+      } catch (err) {
+          console.error(err);
+      }
+  };
+
+  const toggleSection = (section) => {
+    setSections(prev => ({ ...prev, [section]: !prev[section] }));
+  };
+
+  const generateAiFeedback = async () => {
+    if (!userId || isAiLoading) return;
+    setIsAiLoading(true);
+    setAiFeedback(null);
+    try {
+        const recentTrainings = [...trainings]
+            .sort((a, b) => new Date(b.date) - new Date(a.date))
+            .slice(0, 10)
+            .map(t => {
+                const ex = exercises.find(e => e.id === t.exerciseId);
+                if (!ex) return null;
+                let details = ex.category === "Kraftsport" 
+                    ? `${t.weight}kg x ${t.reps} (${t.sets} Sätze)` 
+                    : `${t.distance}km in ${t.duration}min`;
+                return `- ${t.date}: ${ex.name} (${details})`;
+            }).filter(Boolean).join("\n");
+        const userProfile = `Geschlecht: ${profileData.gender}, Gewicht: ${profileData.weight}kg, KFA: ${profileData.bodyFat}%`;
+        const prompt = `Du bist ein professioneller Fitness-Coach. Analysiere kurz: ${userProfile}. Letzte Trainings: ${recentTrainings || "Keine Daten"}. Gib mir eine sehr kurze, knackige Analyse auf Deutsch (Markdown). 1. Fortschritt. 2. Verbesserung. 3. Motivation.`;
+        const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
+        });
+        const data = await response.json();
+        setAiFeedback(data.candidates?.[0]?.content?.parts?.[0]?.text || "Fehler bei der Analyse.");
+    } catch (error) {
+        setAiFeedback("Fehler bei der Verbindung.");
+    } finally {
+        setIsAiLoading(false);
+    }
+  };
+
+  const suggestRegionsWithAI = async (exerciseName) => {
+    if (!exerciseName || isSuggestingRegions) return;
+    setIsSuggestingRegions(true);
+    try {
+        const prompt = `Nenne die betroffenen Muskelgruppen für die Fitness-Übung "${exerciseName}". WICHTIG: Gehe davon aus, dass die Übung an einem Gerät von Nautilus durchgeführt wird. Wähle NUR aus: ${BODY_REGIONS.join(', ')}. Ergebnis als kommagetrennte Liste.`;
+        const response = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }] })
+        });
+        const data = await response.json();
+        const text = data.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (text) {
+            const suggestedRegions = text.split(',').map(s => s.trim()).filter(s => BODY_REGIONS.includes(s));
+            if (suggestedRegions.length > 0) {
+                setNewExercise(prev => ({ ...prev, regions: suggestedRegions }));
+                setShowBodyMap(true);
+            }
+        }
+    } catch (error) {
+        console.error(error);
+    } finally {
+        setIsSuggestingRegions(false);
+    }
+  };
+
+  const calculateCalories = (training, exercise) => {
+    let weightToUse = 0;
+    let genderToUse = 'Männlich';
+    let bodyFatToUse = '';
+    const historicEntry = profileHistory.find(h => h.date <= training.date);
+    if (historicEntry) {
+        weightToUse = historicEntry.weight;
+        genderToUse = historicEntry.gender;
+        bodyFatToUse = historicEntry.bodyFat;
+    } else {
+        weightToUse = profileData.weight;
+        genderToUse = profileData.gender;
+        bodyFatToUse = profileData.bodyFat;
+    }
+    if (!weightToUse || !genderToUse) return 0;
+    const userWeight = parseFloat(weightToUse);
+    let durationInMinutes = 0;
+    let metValue = 0;
+    let calcWeight = userWeight;
+    if (bodyFatToUse && exercise.category === 'Kraftsport') {
+        const fatPercentage = parseFloat(bodyFatToUse);
+        if (!isNaN(fatPercentage)) calcWeight = userWeight * (1 - (fatPercentage / 100));
+    }
+    if (exercise.category === 'Kraftsport') {
+      if (training.sets) {
+        durationInMinutes = parseInt(training.sets) * 1; 
+        metValue = bodyFatToUse ? 5.0 : 4.5;
+      }
+    } else {
+      if (training.duration) {
+        durationInMinutes = parseFloat(training.duration);
+        metValue = 9.0;
+      }
+    }
+    if (durationInMinutes <= 0) return 0;
+    return Math.round(metValue * calcWeight * (durationInMinutes / 60));
+  };
+
+  const trainingsLoggedToday = trainings.filter(t => t.date === new Date().toISOString().slice(0, 10)).map(t => t.exerciseId);
+  const todaysTrainingsList = trainings.filter(t => t.date === new Date().toISOString().slice(0, 10));
+  
+  const totalCaloriesToday = todaysTrainingsList.reduce((acc, t) => {
+    const ex = exercises.find(e => e.id === t.exerciseId);
+    if (!ex) return acc;
+    return acc + (calculateCalories(t, ex) || 0);
+  }, 0);
+
+  // Count unique exercises instead of total entries (sets)
+  const totalExercisesCountToday = new Set(todaysTrainingsList.map(t => t.exerciseId)).size;
+  
+  const totalActiveTimeToday = todaysTrainingsList.reduce((acc, t) => {
+     const ex = exercises.find(e => e.id === t.exerciseId);
+     if (!ex) return acc;
+     if (ex.category === 'Kraftsport' && t.sets) return acc + (parseInt(t.sets) * 1);
+     if (ex.category === 'Ausdauer' && t.duration) return acc + parseFloat(t.duration);
+     return acc;
+  }, 0);
+
+  const regionStatsToday = todaysTrainingsList.reduce((acc, t) => {
+    const ex = exercises.find(e => e.id === t.exerciseId);
+    if (ex && ex.regions) ex.regions.forEach(r => acc[r] = (acc[r] || 0) + 1);
+    return acc;
+  }, {});
+  const topRegion = Object.entries(regionStatsToday).sort((a, b) => b[1] - a[1])[0]?.[0] || '-';
+
+  const analysisData = useMemo(() => {
+    const now = new Date();
+    let cutoffDate = new Date(now);
+    cutoffDate.setHours(0, 0, 0, 0);
+    if (analysisTimeRange === '1W') cutoffDate.setDate(now.getDate() - 7);
+    else if (analysisTimeRange === '1M') cutoffDate.setMonth(now.getMonth() - 1);
+    else if (analysisTimeRange === '6M') cutoffDate.setMonth(now.getMonth() - 6);
+    else if (analysisTimeRange === '1Y') cutoffDate.setFullYear(now.getFullYear() - 1);
+    else if (analysisTimeRange === 'ALL') cutoffDate = new Date(0);
+
+    const filtered = trainings.filter(t => new Date(t.date) >= cutoffDate);
+    const counts = {};
+    filtered.forEach(t => {
+      const ex = exercises.find(e => e.id === t.exerciseId);
+      if (!ex) return;
+      if (analysisType === 'EXERCISE') {
+        const exName = ex.name || 'Unbekannt';
+        counts[exName] = (counts[exName] || 0) + 1;
+      } else {
+        if (ex.regions && ex.regions.length > 0) ex.regions.forEach(r => counts[r] = (counts[r] || 0) + 1);
+        else counts['Unbekannt'] = (counts['Unbekannt'] || 0) + 1;
+      }
+    });
+
+    const chartData = Object.entries(counts).map(([name, count]) => ({ name, count })).sort((a, b) => b.count - a.count);
+    const uniqueDates = new Set(filtered.map(t => t.date)).size;
+    return { chartData, uniqueDates };
+  }, [trainings, exercises, analysisTimeRange, analysisType]);
+
+  // NEW: Grouped History Logic
+  const groupedHistoryTrainings = useMemo(() => {
+    let data = [...trainingsWithPRs]; 
+    if (historyFilterExerciseId) data = data.filter(t => t.exerciseId === historyFilterExerciseId);
+    
+    // Proper Sort: Date (desc), then ExerciseId
+    data.sort((a, b) => {
+        const dateDiff = new Date(b.date) - new Date(a.date);
+        if (dateDiff !== 0) return dateDiff;
+        return a.exerciseId.localeCompare(b.exerciseId);
+    });
+
+    const groups = [];
+    data.forEach(t => {
+        const lastGroup = groups[groups.length - 1];
+        const isSameGroup = lastGroup && lastGroup.date === t.date && lastGroup.exerciseId === t.exerciseId;
+        
+        if (isSameGroup) {
+            lastGroup.items.push(t);
+            if (t.sets) lastGroup.totalSets += t.sets;
+            if (t.isPR) lastGroup.hasPR = true;
+        } else {
+            groups.push({
+                ...t,
+                id: t.id, // Use ID of first item as group ID key
+                items: [t],
+                totalSets: t.sets || 0,
+                hasPR: t.isPR
+            });
+        }
+    });
+    
+    return groups;
+  }, [trainingsWithPRs, historyFilterExerciseId]);
+
+  const totalPages = Math.ceil(groupedHistoryTrainings.length / itemsPerPage);
+  const paginatedTrainings = groupedHistoryTrainings.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage);
+
+  if (!isAuthReady || loading) {
+    return <div className="flex items-center justify-center min-h-screen bg-gray-100 text-gray-900"><div className="animate-spin mr-3"><Activity /></div><p>Laden...</p></div>;
+  }
+
+  return (
+    <div className="min-h-screen bg-gray-50 text-gray-900 pb-20 font-sans">
+      
+      {/* Header */}
+      <div className="bg-white shadow-sm sticky top-0 z-30 px-4 py-3 flex justify-between items-center">
+        <div className="flex items-center gap-2 text-purple-700">
+             <Activity className="h-6 w-6" />
+             <h1 className="text-xl font-bold">FitTrack</h1>
+        </div>
+        <button 
+          onClick={() => setIsSettingsOpen(true)}
+          className="p-2 bg-gray-100 rounded-full hover:bg-gray-200 transition-colors"
+        >
+          <Settings className="h-5 w-5 text-gray-600" />
+        </button>
+      </div>
+
+      {/* Body Map Modal - Multi Select */}
+      {showBodyMap && (
+          <div 
+            className="fixed inset-0 bg-black bg-opacity-60 z-[100] flex items-center justify-center p-4 backdrop-blur-sm"
+            onClick={() => setShowBodyMap(false)}
+          >
+              <div onClick={e => e.stopPropagation()} className="w-full max-w-lg">
+                  <BodyMap activeRegions={currentVisualizerRegions} />
+                  <div className="mt-4 flex justify-center">
+                      <button onClick={() => setShowBodyMap(false)} className="px-6 py-2 bg-white text-gray-800 rounded-full font-bold shadow hover:bg-gray-100">Schließen</button>
+                  </div>
+              </div>
+          </div>
+      )}
+
+      {/* Sidebar Overlay */}
+      {isSettingsOpen && (
+        <div className="fixed inset-0 bg-black bg-opacity-50 z-40 transition-opacity" onClick={() => setIsSettingsOpen(false)}></div>
+      )}
+
+      {/* Sidebar */}
+      <div className={`fixed top-0 right-0 w-full sm:w-96 h-full bg-white shadow-2xl transform transition-transform duration-300 z-50 p-6 overflow-y-auto ${isSettingsOpen ? 'translate-x-0' : 'translate-x-full'}`}>
+        <div className="flex justify-between items-center mb-6 border-b pb-4">
+          <h2 className="text-2xl font-bold text-gray-800">Einstellungen</h2>
+          <button onClick={() => setIsSettingsOpen(false)} className="p-1 text-gray-500 hover:text-gray-900">
+            <X className="h-6 w-6" />
+          </button>
+        </div>
+        
+        <div className="space-y-6">
+          <div className="p-4 bg-gray-50 rounded-lg border border-gray-100">
+            <h3 className="font-semibold text-sm text-gray-500 uppercase tracking-wider mb-2">Account ID</h3>
+            <p className="font-mono text-xs text-gray-800 break-all">{userId}</p>
+          </div>
+          
+          <div className="border border-gray-200 rounded-lg overflow-hidden">
+            <button className="flex justify-between items-center w-full p-4 bg-gray-50 hover:bg-gray-100 transition-colors" onClick={() => setIsProfileOpen(!isProfileOpen)}>
+              <h3 className="font-semibold text-gray-800 flex items-center gap-2"><div className="bg-purple-100 p-1 rounded text-purple-600"><Edit2 size={16}/></div>Profil bearbeiten</h3>
+              {isProfileOpen ? <ChevronDown size={20} /> : <ChevronRight size={20} />}
+            </button>
+            {isProfileOpen && (
+              <div className="p-4 border-t border-gray-200 bg-white">
+                <form onSubmit={saveProfileData} className="space-y-3">
+                  <div className="grid grid-cols-2 gap-3">
+                      <div><label className="block text-xs font-medium text-gray-500 mb-1">Größe (cm)</label><input type="number" value={profileData.height} onChange={(e) => setProfileData({ ...profileData, height: e.target.value })} className="w-full px-3 py-2 bg-gray-50 border border-gray-300 rounded-md text-sm outline-none" /></div>
+                      <div><label className="block text-xs font-medium text-gray-500 mb-1">Gewicht (kg)</label><input type="number" value={profileData.weight} onChange={(e) => setProfileData({ ...profileData, weight: e.target.value })} className="w-full px-3 py-2 bg-gray-50 border border-gray-300 rounded-md text-sm outline-none" /></div>
+                  </div>
+                  <div><label className="block text-xs font-medium text-gray-500 mb-1">Geburtsdatum</label><input type="date" value={profileData.dateOfBirth} onChange={(e) => setProfileData({ ...profileData, dateOfBirth: e.target.value })} className="w-full px-3 py-2 bg-gray-50 border border-gray-300 rounded-md text-sm outline-none" /></div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div><label className="block text-xs font-medium text-gray-500 mb-1">Geschlecht</label><select value={profileData.gender} onChange={(e) => setProfileData({ ...profileData, gender: e.target.value })} className="w-full px-3 py-2 bg-gray-50 border border-gray-300 rounded-md text-sm outline-none"><option value="Männlich">Männlich</option><option value="Weiblich">Weiblich</option><option value="Divers">Divers</option></select></div>
+                    <div><label className="block text-xs font-medium text-gray-500 mb-1">Körperfett (%)</label><input type="number" value={profileData.bodyFat} onChange={(e) => setProfileData({ ...profileData, bodyFat: e.target.value })} className="w-full px-3 py-2 bg-gray-50 border border-gray-300 rounded-md text-sm outline-none" /></div>
+                  </div>
+                  <button type="submit" className="w-full py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-md text-sm font-medium transition-colors flex items-center justify-center gap-2"><Save size={16} /> Speichern</button>
+                </form>
+              </div>
+            )}
+          </div>
+
+          <div className="border border-gray-200 rounded-lg overflow-hidden bg-white">
+             <button onClick={exportData} className="w-full flex items-center justify-between p-4 bg-gray-50 hover:bg-gray-100 transition-colors text-left">
+                 <h3 className="font-semibold text-gray-800 flex items-center gap-2"><div className="bg-blue-100 p-1 rounded text-blue-600"><Download size={16}/></div>Daten exportieren (CSV/Excel)</h3>
+                 <ChevronRight size={20} className="text-gray-400" />
+             </button>
+          </div>
+          
+          <div className="border border-gray-200 rounded-lg overflow-hidden">
+             <div className="p-4 bg-gray-50 border-b border-gray-200">
+                 <h3 className="font-semibold text-gray-800 flex items-center gap-2"><div className="bg-green-100 p-1 rounded text-green-600"><Plus size={16}/></div>Neue Übung</h3>
+             </div>
+             <form onSubmit={addExercise} className="p-4 bg-white space-y-3">
+                <div className="flex gap-2">
+                    <input type="text" placeholder="Übungsname (z.B. Bankdrücken)" value={newExercise.name} onChange={e => setNewExercise({...newExercise, name: e.target.value})} className="flex-1 px-3 py-2 border border-gray-300 rounded-md text-sm focus:border-purple-500 outline-none" />
+                    <button type="button" onClick={() => suggestRegionsWithAI(newExercise.name)} disabled={!newExercise.name || isSuggestingRegions} className="px-3 py-2 bg-purple-100 text-purple-600 rounded-md hover:bg-purple-200 transition-colors disabled:opacity-50">{isSuggestingRegions ? <div className="animate-spin h-4 w-4 border-2 border-purple-600 border-t-transparent rounded-full"></div> : <Wand2 size={18} />}</button>
+                </div>
+                {newExercise.name.length > 0 && (
+                    <div className="space-y-3 animate-fade-in">
+                        <select value={newExercise.category} onChange={e => setNewExercise({...newExercise, category: e.target.value})} className="w-full px-3 py-2 border border-gray-300 rounded-md text-sm outline-none"><option value="Kraftsport">Kraftsport</option><option value="Ausdauer">Ausdauer</option></select>
+                        <div>
+                            <span className="block text-xs font-medium text-gray-500 mb-2">Muskelgruppen:</span>
+                            <div className="flex flex-wrap gap-2">
+                                {BODY_REGIONS.map(region => (
+                                    <button key={region} type="button" onClick={() => toggleRegion(region)} className={`px-2 py-1 text-xs rounded-full border transition-colors ${newExercise.regions.includes(region) ? 'bg-purple-100 border-purple-300 text-purple-700' : 'bg-white border-gray-200 text-gray-600'}`}>{region}</button>
+                                ))}
+                            </div>
+                        </div>
+                        <button type="submit" className="w-full py-2 bg-green-600 hover:bg-green-700 text-white rounded-md text-sm font-medium transition-colors">Hinzufügen</button>
+                    </div>
+                )}
+             </form>
+          </div>
+
+          <div className="bg-white rounded-lg">
+            <h3 className="font-semibold text-lg mb-4 px-1">Liste bearbeiten</h3>
+            <ul className="space-y-3 max-h-60 overflow-y-auto px-1">
+              {exercises.map((exercise) => (
+                <li key={exercise.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-lg border border-gray-100">
+                  {editingExerciseId === exercise.id ? (
+                    <div className="flex flex-col w-full gap-3">
+                      <input type="text" value={editingExerciseName} onChange={(e) => setEditingExerciseName(e.target.value)} className="w-full px-2 py-1 border rounded text-sm" />
+                      <div>
+                        <span className="block text-xs font-medium text-gray-500 mb-1">Muskelgruppen:</span>
+                        <div className="flex flex-wrap gap-1 max-h-40 overflow-y-auto p-1 border rounded">
+                            {BODY_REGIONS.map(region => (
+                                <button key={region} onClick={() => toggleEditingRegion(region)} className={`px-2 py-0.5 text-[10px] rounded-full border transition-colors ${editingExerciseRegions.includes(region) ? 'bg-purple-100 border-purple-300 text-purple-700' : 'bg-white border-gray-200 text-gray-600'}`}>{region}</button>
+                            ))}
+                        </div>
+                      </div>
+                      <div className="flex gap-2">
+                        <button onClick={() => updateExercise(exercise.id, editingExerciseName, editingExerciseRegions)} className="flex-1 bg-green-500 text-white text-xs py-1.5 rounded font-medium">Speichern</button>
+                        <button onClick={() => setEditingExerciseId(null)} className="flex-1 bg-gray-200 text-gray-800 text-xs py-1.5 rounded font-medium">Abbrechen</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex flex-col overflow-hidden">
+                        <span className="text-sm font-medium text-gray-800 truncate">{exercise.name}</span>
+                        <span className="text-xs text-gray-500 truncate">{exercise.category} • {exercise.regions?.length || 0} Regionen</span>
+                      </div>
+                      <div className="flex items-center gap-1 ml-2 flex-shrink-0">
+                        {deleteConfirmationId === exercise.id ? (
+                           <div className="flex items-center gap-1">
+                               <span className="text-[10px] text-red-600 font-bold mr-1">Löschen?</span>
+                               <button onClick={() => performDeleteExercise(exercise.id)} className="p-1 bg-red-100 text-red-600 rounded hover:bg-red-200"><Check size={14} /></button>
+                               <button onClick={() => setDeleteConfirmationId(null)} className="p-1 bg-gray-100 text-gray-600 rounded hover:bg-gray-200"><X size={14} /></button>
+                           </div>
+                        ) : (
+                           <>
+                               <button onClick={() => startEditingExercise(exercise)} className="p-1.5 text-gray-400 hover:text-purple-600 hover:bg-purple-50 rounded"><Edit2 size={14} /></button>
+                               <button onClick={() => setDeleteConfirmationId(exercise.id)} className="p-1.5 text-gray-400 hover:text-red-600 hover:bg-red-50 rounded"><Trash2 size={14} /></button>
+                           </>
+                        )}
+                      </div>
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Content */}
+      <div className="max-w-4xl mx-auto p-4 sm:p-6 space-y-6">
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 sm:gap-4">
+          <div className="bg-gradient-to-br from-orange-50 to-orange-100 p-4 rounded-xl border border-orange-200 shadow-sm flex flex-col items-center justify-center"><span className="text-orange-600 font-bold text-xs uppercase tracking-wider mb-1">Kalorien</span><span className="text-xl sm:text-2xl font-bold text-orange-900">{profileData.weight ? `~${totalCaloriesToday}` : '?'} <span className="text-sm font-normal text-orange-700">kcal</span></span></div>
+          <div className="bg-gradient-to-br from-purple-50 to-purple-100 p-4 rounded-xl border border-purple-200 shadow-sm flex flex-col items-center justify-center"><span className="text-purple-600 font-bold text-xs uppercase tracking-wider mb-1">Übungen</span><span className="text-xl sm:text-2xl font-bold text-purple-900">{totalExercisesCountToday}</span></div>
+          <div className="bg-gradient-to-br from-blue-50 to-blue-100 p-4 rounded-xl border border-blue-200 shadow-sm flex flex-col items-center justify-center"><span className="text-blue-600 font-bold text-xs uppercase tracking-wider mb-1">Aktivzeit</span><span className="text-xl sm:text-2xl font-bold text-blue-900">{totalActiveTimeToday} <span className="text-sm font-normal text-blue-700">min</span></span></div>
+          <div className="bg-gradient-to-br from-teal-50 to-teal-100 p-4 rounded-xl border border-teal-200 shadow-sm flex flex-col items-center justify-center">
+            <span className="text-teal-600 font-bold text-xs uppercase tracking-wider mb-1">Fokus</span>
+            <span className="text-sm sm:text-base font-bold text-teal-900 text-center break-words w-full leading-tight" title={topRegion}>{topRegion}</span>
+          </div>
+        </div>
+
+        {/* 1. Overview Section */}
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+          <button className="flex justify-between items-center w-full p-5 bg-gray-50 hover:bg-gray-100 transition-colors" onClick={() => toggleSection('overview')}>
+            <h2 className="text-lg font-bold text-gray-800">Schnell-Übersicht</h2>
+            {sections.overview ? <ChevronDown size={20} className="text-gray-500" /> : <ChevronRight size={20} className="text-gray-500" />}
+          </button>
+          
+          {sections.overview && (
+            <div className="p-5 border-t border-gray-200">
+              {sortedStrengthExercises.length > 0 && (
+                <div className="mb-6">
+                  <h3 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-3">Kraftsport</h3>
+                  <div className="overflow-x-auto max-h-60 overflow-y-auto">
+                    <table className="min-w-full text-sm">
+                      <thead className="bg-gray-50 border-b border-gray-200 sticky top-0 z-10"><tr><th className="px-4 py-2 text-left font-medium text-gray-600">Übung</th><th className="px-4 py-2 text-center font-medium text-gray-600">Datum</th><th className="px-4 py-2 text-center font-medium text-gray-600">Gewicht</th><th className="px-4 py-2 text-center font-medium text-gray-600">Wdh.</th><th className="px-4 py-2 text-center font-medium text-gray-600">Sätze</th><th className="px-4 py-2 text-center font-medium text-gray-600">Check-in</th></tr></thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {sortedStrengthExercises.map((exercise) => {
+                          const latest = latestTrainingByExercise[exercise.id];
+                          const hasItems = latest && latest.items && latest.items.length > 1;
+                          
+                          return (
+                            <tr key={exercise.id} className="hover:bg-gray-50 align-top">
+                              <td className="px-4 py-3 font-medium text-gray-800">{exercise.name}</td>
+                              <td className="px-4 py-3 text-center text-gray-500 text-xs">{latest ? latest.date.split('-').reverse().join('.') : '-'}</td>
+                              <td className="px-4 py-3 text-center text-gray-500 text-sm">
+                                {hasItems ? (
+                                    <div className="flex flex-col gap-1">
+                                        {latest.items.map((item, idx) => (
+                                            <span key={idx} className="block text-xs">{item.weight}kg</span>
+                                        ))}
+                                    </div>
+                                ) : (latest ? `${latest.weight}kg` : '-')}
+                              </td>
+                              <td className="px-4 py-3 text-center text-gray-500 text-sm">
+                                {hasItems ? (
+                                    <div className="flex flex-col gap-1">
+                                        {latest.items.map((item, idx) => (
+                                            <span key={idx} className="block text-xs">{item.reps}</span>
+                                        ))}
+                                    </div>
+                                ) : (latest ? latest.reps : '-')}
+                              </td>
+                              <td className="px-4 py-3 text-center text-gray-500 text-sm">{latest ? (latest.totalSets || latest.sets) : '-'}</td>
+                              <td className="px-4 py-3 flex justify-center"><button onClick={() => toggleTrainingForToday(exercise.id)} className={`w-8 h-8 rounded-full flex items-center justify-center transition-all ${trainingsLoggedToday.includes(exercise.id) ? 'bg-purple-600 text-white shadow-md transform scale-105' : 'bg-gray-100 text-gray-300 hover:bg-gray-200'}`} disabled={!latest}>{trainingsLoggedToday.includes(exercise.id) ? <Activity size={16} /> : <Plus size={16} />}</button></td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+              {sortedEnduranceExercises.length > 0 && (
+                <div>
+                  <h3 className="text-xs font-bold text-gray-400 uppercase tracking-wider mb-3">Ausdauer</h3>
+                  <div className="overflow-x-auto max-h-60 overflow-y-auto">
+                    <table className="min-w-full text-sm">
+                      <thead className="bg-gray-50 border-b border-gray-200 sticky top-0 z-10"><tr><th className="px-4 py-2 text-left font-medium text-gray-600">Übung</th><th className="px-4 py-2 text-center font-medium text-gray-600">Datum</th><th className="px-4 py-2 text-center font-medium text-gray-600">Letztes Training</th><th className="px-4 py-2 text-center font-medium text-gray-600">Check-in</th></tr></thead>
+                      <tbody className="divide-y divide-gray-100">
+                        {sortedEnduranceExercises.map((exercise) => {
+                          const latest = latestTrainingByExercise[exercise.id];
+                          const hasItems = latest && latest.items && latest.items.length > 1;
+
+                          return (
+                            <tr key={exercise.id} className="hover:bg-gray-50 align-top">
+                              <td className="px-4 py-3 font-medium text-gray-800">{exercise.name}</td>
+                              <td className="px-4 py-3 text-center text-gray-500 text-xs">{latest ? latest.date.split('-').reverse().join('.') : '-'}</td>
+                              <td className="px-4 py-3 text-center text-gray-500">
+                                {hasItems ? (
+                                    <div className="flex flex-col gap-1 items-center">
+                                        {latest.items.map((item, idx) => (
+                                            <div key={idx} className="text-xs"><span className="font-semibold">{item.distance}km</span>{item.duration && <span className="text-gray-400 ml-1">({item.duration}min)</span>}</div>
+                                        ))}
+                                    </div>
+                                ) : (latest ? <div className="text-xs"><span className="font-semibold">{latest.distance}km</span>{latest.duration && <span className="text-gray-400 ml-1">({latest.duration}min)</span>}</div> : '-')}
+                              </td>
+                              <td className="px-4 py-3 flex justify-center"><button onClick={() => toggleTrainingForToday(exercise.id)} className={`w-8 h-8 rounded-full flex items-center justify-center transition-all ${trainingsLoggedToday.includes(exercise.id) ? 'bg-blue-600 text-white shadow-md transform scale-105' : 'bg-gray-100 text-gray-300 hover:bg-gray-200'}`} disabled={!latest}>{trainingsLoggedToday.includes(exercise.id) ? <Activity size={16} /> : <Plus size={16} />}</button></td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* 2. Log Training Form */}
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+           <button className="flex justify-between items-center w-full p-5 bg-gray-50 hover:bg-gray-100 transition-colors" onClick={() => toggleSection('log')}>
+            <h2 className="text-lg font-bold text-gray-800">Neues Set / Einheit</h2>
+            {sections.log ? <ChevronDown size={20} className="text-gray-500" /> : <ChevronRight size={20} className="text-gray-500" />}
+          </button>
+          
+          {sections.log && (
+            <div className="p-5 border-t border-gray-200">
+                <form onSubmit={logTrainingSession} className="space-y-4">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <div className="col-span-1 sm:col-span-2"><label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Übung wählen</label><select value={loggedTraining.exerciseId} onChange={handleLogExerciseSelect} className="w-full p-3 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:ring-2 focus:ring-purple-500 transition-all"><option value="">-- Bitte wählen --</option>{exercises.map(ex => <option key={ex.id} value={ex.id}>{ex.name} ({ex.category})</option>)}</select></div>
+                        <div className="col-span-1 sm:col-span-2"><label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Datum</label><div className="relative"><Calendar className="absolute left-3 top-3 text-gray-400" size={18} /><input type="date" value={loggedTraining.date} onChange={e => setLoggedTraining({...loggedTraining, date: e.target.value})} className="w-full p-3 pl-10 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:ring-2 focus:ring-purple-500 transition-all" /></div></div>
+                        
+                        {exercises.find(e => e.id === loggedTraining.exerciseId)?.category === 'Kraftsport' && (
+                            <>
+                                <div><label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Sätze</label><input type="number" placeholder="1" value={loggedTraining.sets} onChange={e => setLoggedTraining({...loggedTraining, sets: e.target.value})} className="w-full p-3 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:ring-2 focus:ring-purple-500" /></div>
+                                {parseInt(loggedTraining.sets) > 1 && (
+                                    <div className="col-span-1 sm:col-span-2">
+                                        <button type="button" onClick={toggleDetailedLogging} className={`text-xs font-bold flex items-center gap-1 mb-2 ${isDetailedLogging ? 'text-purple-600' : 'text-gray-500 hover:text-purple-600'}`}>
+                                            <Layers size={14} /> 
+                                            {isDetailedLogging ? 'Standard-Eingabe verwenden' : 'Einzelne Sätze bearbeiten'}
+                                        </button>
+                                        
+                                        {isDetailedLogging ? (
+                                            <div className="space-y-2 p-3 bg-gray-50 rounded-lg border border-gray-200">
+                                                <div className="flex text-xs font-semibold text-gray-400 px-1">
+                                                    <span className="w-8">#</span>
+                                                    <span className="flex-1 text-center">Gewicht (kg)</span>
+                                                    <span className="flex-1 text-center">Wiederholungen</span>
+                                                </div>
+                                                {detailedSets.map((set, idx) => (
+                                                    <div key={idx} className="flex gap-2 items-center">
+                                                        <span className="w-8 text-xs font-bold text-gray-500 text-center">{idx + 1}.</span>
+                                                        <input type="number" step="0.5" placeholder="kg" value={set.weight} onChange={e => updateDetailedSet(idx, 'weight', e.target.value)} className="flex-1 p-2 border border-gray-300 rounded text-sm text-center outline-none focus:border-purple-500" />
+                                                        <input type="number" placeholder="reps" value={set.reps} onChange={e => updateDetailedSet(idx, 'reps', e.target.value)} className="flex-1 p-2 border border-gray-300 rounded text-sm text-center outline-none focus:border-purple-500" />
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        ) : (
+                                            <div className="grid grid-cols-2 gap-4">
+                                                <div><label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Gewicht (kg)</label><input type="number" step="0.5" placeholder="0" value={loggedTraining.weight} onChange={e => setLoggedTraining({...loggedTraining, weight: e.target.value})} className="w-full p-3 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:ring-2 focus:ring-purple-500" /></div>
+                                                <div><label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Wiederholungen</label><input type="number" placeholder="0" value={loggedTraining.reps} onChange={e => setLoggedTraining({...loggedTraining, reps: e.target.value})} className="w-full p-3 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:ring-2 focus:ring-purple-500" /></div>
+                                            </div>
+                                        )}
+                                    </div>
+                                )}
+                                {parseInt(loggedTraining.sets) <= 1 && (
+                                    <>
+                                        <div><label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Gewicht (kg)</label><input type="number" step="0.5" placeholder="0" value={loggedTraining.weight} onChange={e => setLoggedTraining({...loggedTraining, weight: e.target.value})} className="w-full p-3 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:ring-2 focus:ring-purple-500" /></div>
+                                        <div><label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Wiederholungen</label><input type="number" placeholder="0" value={loggedTraining.reps} onChange={e => setLoggedTraining({...loggedTraining, reps: e.target.value})} className="w-full p-3 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:ring-2 focus:ring-purple-500" /></div>
+                                    </>
+                                )}
+                            </>
+                        )}
+                        {exercises.find(e => e.id === loggedTraining.exerciseId)?.category === 'Ausdauer' && (
+                            <>
+                                <div><label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Distanz (km)</label><input type="number" step="0.01" placeholder="0.00" value={loggedTraining.distance} onChange={e => setLoggedTraining({...loggedTraining, distance: e.target.value})} className="w-full p-3 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:ring-2 focus:ring-purple-500" /></div>
+                                <div><label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Dauer (min)</label><input type="number" placeholder="0" value={loggedTraining.duration} onChange={e => setLoggedTraining({...loggedTraining, duration: e.target.value})} className="w-full p-3 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:ring-2 focus:ring-purple-500" /></div>
+                                <div><label className="block text-xs font-semibold text-gray-500 uppercase tracking-wide mb-1">Pace (min/km)</label><input type="text" placeholder="5:30" value={loggedTraining.pace} onChange={e => setLoggedTraining({...loggedTraining, pace: e.target.value})} className="w-full p-3 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:ring-2 focus:ring-purple-500" /></div>
+                            </>
+                        )}
+                    </div>
+                    <button type="submit" disabled={!loggedTraining.exerciseId} className="w-full py-3 bg-purple-600 hover:bg-purple-700 text-white font-bold rounded-lg shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed mt-4 flex items-center justify-center gap-2"><Plus size={20} /> Eintrag speichern</button>
+                </form>
+            </div>
+          )}
+        </div>
+
+        {/* 3. Progress Charts */}
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+             <button className="flex justify-between items-center w-full p-5 bg-gray-50 hover:bg-gray-100 transition-colors" onClick={() => toggleSection('charts')}>
+                <h2 className="text-lg font-bold text-gray-800">Fortschritt</h2>
+                {sections.charts ? <ChevronDown size={20} className="text-gray-500" /> : <ChevronRight size={20} className="text-gray-500" />}
+            </button>
+            {sections.charts && (
+                <div className="p-5 border-t border-gray-200">
+                     <select value={selectedChartExerciseId} onChange={e => setSelectedChartExerciseId(e.target.value)} className="w-full p-2 mb-4 text-sm border border-gray-300 rounded-md outline-none focus:border-purple-500"><option value="">-- Übung für Diagramm wählen --</option>{exercises.map(ex => <option key={ex.id} value={ex.id}>{ex.name}</option>)}</select>
+                     {selectedChartExerciseId ? (
+                        <div className="space-y-6">
+                            {(() => {
+                                const ex = exercises.find(e => e.id === selectedChartExerciseId);
+                                if (!ex) return null;
+                                // Filter and sort from trainingsWithPRs to have access to oneRM
+                                let data = trainingsWithPRs.filter(t => t.exerciseId === selectedChartExerciseId);
+                                if (data.length < 2) return <p className="text-center text-gray-500 py-10">Zu wenig Daten für ein Diagramm.</p>;
+                                
+                                // Enrich data for advanced charts
+                                data = data.map(d => ({
+                                    ...d,
+                                    volumeLoad: d.weight && d.reps && d.sets ? (d.weight * d.reps * d.sets) : 0,
+                                    speed: d.distance && d.duration ? (d.distance / (d.duration / 60)).toFixed(2) : 0,
+                                    // ensure oneRM is present (already in trainingsWithPRs but safe check)
+                                    oneRM: d.oneRM || 0
+                                }));
+
+                                return (
+                                    <>
+                                        {/* Original Chart */}
+                                        <div className="h-64 w-full">
+                                            <h4 className="text-sm font-bold text-gray-700 mb-2">Detaillierte Entwicklung</h4>
+                                            <ResponsiveContainer width="100%" height="100%">
+                                                <LineChart data={data} margin={{top: 5, right: 10, left: 0, bottom: 0}}>
+                                                    <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                                                    <XAxis dataKey="date" tick={{fontSize: 10}} tickFormatter={str => str.substring(5)} />
+                                                    {ex.category === 'Kraftsport' ? (
+                                                        <>
+                                                            <YAxis yAxisId="left" stroke="#8884d8" tick={{fontSize: 10}} width={30} />
+                                                            <YAxis yAxisId="right" orientation="right" stroke="#82ca9d" tick={{fontSize: 10}} width={30} />
+                                                            <Tooltip contentStyle={{fontSize: '12px'}} />
+                                                            <Legend wrapperStyle={{fontSize: '12px'}} />
+                                                            <Line yAxisId="left" type="monotone" dataKey="weight" name="Gewicht (kg)" stroke="#8884d8" strokeWidth={2} dot={{r: 3}} activeDot={{r: 5}} />
+                                                            <Line yAxisId="right" type="monotone" dataKey="reps" name="Wiederholungen" stroke="#82ca9d" strokeWidth={2} dot={{r: 3}} activeDot={{r: 5}} />
+                                                            <Line yAxisId="right" type="monotone" dataKey="sets" name="Sätze" stroke="#ffc658" strokeWidth={2} dot={{r: 3}} activeDot={{r: 5}} />
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <YAxis tick={{fontSize: 10}} width={30} />
+                                                            <Tooltip contentStyle={{fontSize: '12px'}} />
+                                                            <Legend wrapperStyle={{fontSize: '12px'}} />
+                                                            <Line type="monotone" dataKey="distance" name="Distanz (km)" stroke="#82ca9d" strokeWidth={2} dot={false} />
+                                                            <Line type="monotone" dataKey="duration" name="Dauer (min)" stroke="#8884d8" strokeWidth={2} dot={false} />
+                                                        </>
+                                                    )}
+                                                </LineChart>
+                                            </ResponsiveContainer>
+                                        </div>
+
+                                        {/* New Analysis Chart */}
+                                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 border-t border-gray-100 pt-4">
+                                            {ex.category === 'Kraftsport' ? (
+                                                <>
+                                                    <div className="h-48 w-full">
+                                                        <div className="flex items-center gap-2 mb-2">
+                                                            <TrendingUp size={16} className="text-purple-600"/>
+                                                            <h4 className="text-sm font-bold text-gray-700">Volumen (Last)</h4>
+                                                        </div>
+                                                        <ResponsiveContainer width="100%" height="100%">
+                                                            <AreaChart data={data} margin={{top: 5, right: 10, left: 0, bottom: 0}}>
+                                                                <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                                                                <XAxis dataKey="date" tick={{fontSize: 10}} tickFormatter={str => str.substring(5)} />
+                                                                <YAxis tick={{fontSize: 10}} width={40} />
+                                                                <Tooltip contentStyle={{fontSize: '12px'}} formatter={(value) => [`${value} kg`, 'Volumen']} />
+                                                                <Area type="monotone" dataKey="volumeLoad" stroke="#8884d8" fill="#d8b4fe" fillOpacity={0.3} />
+                                                            </AreaChart>
+                                                        </ResponsiveContainer>
+                                                    </div>
+                                                    <div className="h-48 w-full">
+                                                        <div className="flex items-center gap-2 mb-2">
+                                                            <Trophy size={16} className="text-yellow-500"/>
+                                                            <h4 className="text-sm font-bold text-gray-700">Maximalkraft (Est. 1RM)</h4>
+                                                        </div>
+                                                        <ResponsiveContainer width="100%" height="100%">
+                                                            <AreaChart data={data} margin={{top: 5, right: 10, left: 0, bottom: 0}}>
+                                                                <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                                                                <XAxis dataKey="date" tick={{fontSize: 10}} tickFormatter={str => str.substring(5)} />
+                                                                <YAxis tick={{fontSize: 10}} width={30} domain={['dataMin', 'auto']} />
+                                                                <Tooltip contentStyle={{fontSize: '12px'}} formatter={(value) => [`${value.toFixed(1)} kg`, 'Est. 1RM']} />
+                                                                <Area type="monotone" dataKey="oneRM" stroke="#eab308" fill="#fef08a" fillOpacity={0.3} />
+                                                            </AreaChart>
+                                                        </ResponsiveContainer>
+                                                    </div>
+                                                </>
+                                            ) : (
+                                                <div className="h-48 w-full col-span-2">
+                                                     <div className="flex items-center gap-2 mb-2">
+                                                        <Activity size={16} className="text-blue-600"/>
+                                                        <h4 className="text-sm font-bold text-gray-700">Durchschnittsgeschwindigkeit</h4>
+                                                    </div>
+                                                    <ResponsiveContainer width="100%" height="100%">
+                                                        <AreaChart data={data} margin={{top: 5, right: 10, left: 0, bottom: 0}}>
+                                                            <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                                                            <XAxis dataKey="date" tick={{fontSize: 10}} tickFormatter={str => str.substring(5)} />
+                                                            <YAxis tick={{fontSize: 10}} width={30} />
+                                                            <Tooltip contentStyle={{fontSize: '12px'}} formatter={(value) => [`${value} km/h`, 'Geschwindigkeit']} />
+                                                            <Area type="monotone" dataKey="speed" stroke="#3b82f6" fill="#bfdbfe" fillOpacity={0.3} />
+                                                        </AreaChart>
+                                                    </ResponsiveContainer>
+                                                </div>
+                                            )}
+                                        </div>
+                                    </>
+                                )
+                            })()}
+                        </div>
+                     ) : <p className="text-sm text-gray-500 text-center">Wähle oben eine Übung aus.</p>}
+                </div>
+            )}
+        </div>
+
+        {/* 5. Routine Analysis */}
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+             <button className="flex justify-between items-center w-full p-5 bg-gray-50 hover:bg-gray-100 transition-colors" onClick={() => toggleSection('routine')}>
+                <h2 className="text-lg font-bold text-gray-800 flex items-center gap-2"><BarChart2 size={20} className="text-purple-600"/>Trainingsfrequenz-Analyse</h2>
+                {sections.routine ? <ChevronDown size={20} className="text-gray-500" /> : <ChevronRight size={20} className="text-gray-500" />}
+            </button>
+            {sections.routine && (
+                <div className="p-5 border-t border-gray-200">
+                    <div className="flex gap-2 mb-4 border-b pb-2">
+                        <button onClick={() => setAnalysisType('EXERCISE')} className={`px-3 py-1 text-sm font-medium transition-colors ${analysisType === 'EXERCISE' ? 'text-purple-600 border-b-2 border-purple-600' : 'text-gray-500 hover:text-gray-800'}`}>Nach Übung</button>
+                        <button onClick={() => setAnalysisType('MUSCLE')} className={`px-3 py-1 text-sm font-medium transition-colors ${analysisType === 'MUSCLE' ? 'text-purple-600 border-b-2 border-purple-600' : 'text-gray-500 hover:text-gray-800'}`}>Nach Muskelgruppe</button>
+                    </div>
+                    <div className="flex flex-wrap gap-2 mb-4">
+                        {['1W', '1M', '6M', '1Y', 'ALL'].map(range => (
+                            <button key={range} onClick={() => setAnalysisTimeRange(range)} className={`px-3 py-1 text-xs rounded-full border transition-colors ${analysisTimeRange === range ? 'bg-purple-600 text-white border-purple-600' : 'bg-white text-gray-600 border-gray-300 hover:bg-gray-50'}`}>{range === '1W' ? '1 Woche' : range === '1M' ? '1 Monat' : range === '6M' ? '6 Monate' : range === '1Y' ? '1 Jahr' : 'Gesamt'}</button>
+                        ))}
+                    </div>
+                    <p className="text-sm text-gray-600 mb-6">Im gewählten Zeitraum hast du an <span className="font-bold text-purple-600">{analysisData.uniqueDates}</span> verschiedenen Tagen trainiert.</p>
+                    <div className="h-64 w-full">
+                        {analysisData.chartData.length > 0 ? (
+                            <div className="w-full h-full overflow-x-auto">
+                                <div style={{ width: analysisData.chartData.length > 10 ? `${analysisData.chartData.length * 50}px` : '100%', height: '100%', minWidth: '100%' }}>
+                                    <ResponsiveContainer width="100%" height="100%">
+                                        <BarChart data={analysisData.chartData} margin={{ top: 5, right: 30, left: 20, bottom: 50 }}>
+                                            <CartesianGrid strokeDasharray="3 3" vertical={false} />
+                                            <XAxis 
+                                                dataKey="name" 
+                                                tick={{fontSize: 10, angle: -45, textAnchor: 'end'}} 
+                                                interval={0}
+                                                height={60} 
+                                            />
+                                            <YAxis allowDecimals={false} tick={{fontSize: 10}} width={30} />
+                                            <Tooltip cursor={{fill: 'transparent'}} contentStyle={{borderRadius: '8px', fontSize: '12px'}} />
+                                            <Bar dataKey="count" fill="#8884d8" radius={[4, 4, 0, 0]} name="Anzahl">
+                                                {analysisData.chartData.map((entry, index) => {
+                                                    const keys = Object.keys(REGION_COLORS);
+                                                    const color = REGION_COLORS[entry.name] || REGION_COLORS[keys[index % keys.length]];
+                                                    return <Cell key={`cell-${index}`} fill={color} />;
+                                                })}
+                                            </Bar>
+                                        </BarChart>
+                                    </ResponsiveContainer>
+                                </div>
+                            </div>
+                        ) : <div className="flex items-center justify-center h-full text-gray-400 text-sm">Keine Daten für diesen Zeitraum.</div>}
+                    </div>
+                </div>
+            )}
+        </div>
+
+        {/* 4. History Table */}
+        <div className="bg-white rounded-xl shadow-sm border border-gray-200 overflow-hidden">
+             <button className="flex justify-between items-center w-full p-5 bg-gray-50 hover:bg-gray-100 transition-colors" onClick={() => toggleSection('history')}>
+                <h2 className="text-lg font-bold text-gray-800">Verlauf</h2>
+                {sections.history ? <ChevronDown size={20} className="text-gray-500" /> : <ChevronRight size={20} className="text-gray-500" />}
+            </button>
+            {sections.history && (
+                <div className="border-t border-gray-200">
+                    <div className="p-4 border-b border-gray-100 bg-gray-50">
+                        <select value={historyFilterExerciseId} onChange={(e) => { setHistoryFilterExerciseId(e.target.value); setCurrentPage(1); }} className="w-full sm:w-auto p-2 text-sm border border-gray-300 rounded-md outline-none focus:border-purple-500 bg-white">
+                            <option value="">Alle Übungen anzeigen</option>
+                            {exercises.map(ex => (<option key={ex.id} value={ex.id}>{ex.name}</option>))}
+                        </select>
+                    </div>
+                    <div className="overflow-x-auto">
+                        <table className="min-w-full text-sm">
+                            <thead className="bg-gray-50"><tr><th className="px-4 py-3 text-left font-medium text-gray-600">Datum</th><th className="px-4 py-3 text-left font-medium text-gray-600">Übung</th><th className="px-4 py-3 text-right font-medium text-gray-600">Details</th><th className="px-4 py-3 text-center font-medium text-gray-600">Aktion</th></tr></thead>
+                            <tbody className="divide-y divide-gray-100">
+                                {paginatedTrainings.map(item => {
+                                    // item can be a single training or a group
+                                    const ex = exercises.find(e => e.id === item.exerciseId);
+                                    if (!ex) return null;
+                                    
+                                    const isGroup = item.items && item.items.length > 1;
+                                    // For single items, check if they are being edited
+                                    // For groups, use ID of the first item as group identifier
+                                    const isEditing = editingTrainingId === item.id;
+                                    
+                                    return (
+                                        <tr key={item.id} className="hover:bg-gray-50 transition-colors align-top">
+                                            <td className="px-4 py-3 text-gray-500 whitespace-nowrap">{isEditing ? <input type="date" value={editFormData.date || ''} onChange={e => setEditFormData({...editFormData, date: e.target.value})} className="border border-gray-300 rounded px-2 py-1 text-xs w-28 focus:ring-2 focus:ring-purple-500 outline-none" /> : item.date.split('-').reverse().join('.')}</td>
+                                            <td className="px-4 py-3 font-medium text-gray-800">{ex.name}</td>
+                                            <td className="px-4 py-3 text-right text-gray-600">
+                                                {isEditing ? (
+                                                    <div className="flex flex-col gap-2 items-end w-full">
+                                                        {(editFormData.items || [editFormData]).map((subItem, idx) => (
+                                                            <div key={idx} className="flex items-center gap-2 justify-end w-full">
+                                                                {editFormData.items && <span className="text-gray-400 text-xs w-4 text-right">{idx + 1}.</span>}
+                                                                {ex.category === 'Kraftsport' ? (
+                                                                    <>
+                                                                        <div className="flex items-center gap-1"><input type="number" placeholder="kg" value={subItem.weight || ''} onChange={e => editFormData.items ? updateGroupItem(idx, 'weight', e.target.value) : setEditFormData({...editFormData, weight: e.target.value})} className="border border-gray-300 rounded px-1 py-1 w-16 text-xs text-right focus:ring-2 focus:ring-purple-500 outline-none"/><span className="text-xs text-gray-400 w-4">kg</span></div>
+                                                                        <div className="flex items-center gap-1"><input type="number" placeholder="reps" value={subItem.reps || ''} onChange={e => editFormData.items ? updateGroupItem(idx, 'reps', e.target.value) : setEditFormData({...editFormData, reps: e.target.value})} className="border border-gray-300 rounded px-1 py-1 w-12 text-xs text-right focus:ring-2 focus:ring-purple-500 outline-none"/><span className="text-xs text-gray-400 w-6">Wdh</span></div>
+                                                                    </>
+                                                                ) : (
+                                                                     <>
+                                                                        <div className="flex items-center gap-1"><input type="number" placeholder="dist" value={subItem.distance || ''} onChange={e => editFormData.items ? updateGroupItem(idx, 'distance', e.target.value) : setEditFormData({...editFormData, distance: e.target.value})} className="border border-gray-300 rounded px-1 py-1 w-16 text-xs text-right focus:ring-2 focus:ring-purple-500 outline-none"/><span className="text-xs text-gray-400 w-4">km</span></div>
+                                                                        <div className="flex items-center gap-1"><input type="number" placeholder="min" value={subItem.duration || ''} onChange={e => editFormData.items ? updateGroupItem(idx, 'duration', e.target.value) : setEditFormData({...editFormData, duration: e.target.value})} className="border border-gray-300 rounded px-1 py-1 w-12 text-xs text-right focus:ring-2 focus:ring-purple-500 outline-none"/><span className="text-xs text-gray-400 w-6">min</span></div>
+                                                                     </>
+                                                                )}
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                ) : (
+                                                    <div className="flex flex-col items-end gap-1">
+                                                        {isGroup ? (
+                                                            <>
+                                                                <span className="text-xs font-bold text-gray-400 mb-1">{item.totalSets} Sätze gesamt</span>
+                                                                {item.items.map((subItem, idx) => (
+                                                                    <div key={subItem.id} className="flex items-center justify-end gap-2 text-xs">
+                                                                        <span className="text-gray-400 w-4 text-right">{idx + 1}.</span>
+                                                                        <span>{ex.category === 'Kraftsport' ? `${subItem.weight}kg × ${subItem.reps}` : `${subItem.distance}km (${subItem.duration}m)`}</span>
+                                                                    </div>
+                                                                ))}
+                                                            </>
+                                                        ) : (
+                                                            <span>{ex.category === 'Kraftsport' ? `${item.weight || 0}kg × ${item.reps || 0} (${item.sets || 1} Sets)` : `${item.distance || 0}km in ${item.duration || 0}min`}</span>
+                                                        )}
+                                                        
+                                                        {item.hasPR && (
+                                                            <div className="flex items-center text-yellow-600 bg-yellow-50 px-1.5 py-0.5 rounded text-[10px] font-bold border border-yellow-200 mt-1" title="Personal Record">
+                                                                <Trophy size={10} className="mr-1" /> PR
+                                                            </div>
+                                                        )}
+                                                    </div>
+                                                )}
+                                            </td>
+                                            <td className="px-4 py-3">
+                                                <div className="flex justify-center gap-2">
+                                                    {isEditing ? (
+                                                        <>
+                                                            <button onClick={updateTrainingSession} className="text-green-600 hover:bg-green-50 p-1 rounded"><Save size={16} /></button>
+                                                            <button onClick={cancelEditingTraining} className="text-gray-400 hover:bg-gray-100 p-1 rounded"><X size={16} /></button>
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            <button onClick={() => startEditingTraining(item)} className="text-gray-400 hover:text-purple-600 hover:bg-purple-50 p-1 rounded"><Edit2 size={16} /></button>
+                                                            {deleteConfirmationId === item.id ? (
+                                                                <div className="flex items-center gap-1">
+                                                                    <button onClick={() => isGroup ? performDeleteTrainingGroup(item.items.map(i => i.id)) : deleteTrainingSession(item.id)} className="p-1 bg-red-100 text-red-600 rounded hover:bg-red-200"><Check size={14} /></button>
+                                                                    <button onClick={() => setDeleteConfirmationId(null)} className="p-1 bg-gray-100 text-gray-600 rounded hover:bg-gray-200"><X size={14} /></button>
+                                                                </div>
+                                                            ) : (
+                                                                <button onClick={() => setDeleteConfirmationId(item.id)} className="text-gray-400 hover:text-red-600 hover:bg-red-50 p-1 rounded"><Trash2 size={16} /></button>
+                                                            )}
+                                                        </>
+                                                    )}
+                                                </div>
+                                            </td>
+                                        </tr>
+                                    );
+                                })}
+                            </tbody>
+                        </table>
+                    </div>
+                    {totalPages > 1 && (
+                        <div className="flex justify-between items-center px-4 py-3 bg-gray-50 border-t border-gray-200">
+                            <button onClick={() => setCurrentPage(prev => Math.max(prev - 1, 1))} disabled={currentPage === 1} className="text-xs font-medium text-gray-600 hover:text-purple-600 disabled:opacity-30 disabled:hover:text-gray-600">Vorherige</button>
+                            <span className="text-xs text-gray-500">Seite {currentPage} von {totalPages}</span>
+                            <button onClick={() => setCurrentPage(prev => Math.min(prev + 1, totalPages))} disabled={currentPage === totalPages} className="text-xs font-medium text-gray-600 hover:text-purple-600 disabled:opacity-30 disabled:hover:text-gray-600">Nächste</button>
+                        </div>
+                    )}
+                </div>
+            )}
+        </div>
+        
+        {/* AI Coach Section - Moved to bottom and compacted */}
+        <div className="bg-white border border-purple-100 rounded-xl shadow-sm p-4 mt-6">
+            <div className="flex justify-between items-center">
+                <h2 className="text-base font-bold text-gray-800 flex items-center gap-2"><Sparkles className="text-purple-600 fill-current" size={18} />KI-Coach</h2>
+                <button onClick={generateAiFeedback} disabled={isAiLoading} className="bg-gray-900 hover:bg-black text-white text-xs font-bold py-1.5 px-3 rounded-full transition-all flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed">{isAiLoading ? '...' : 'Analyse'}{!isAiLoading && <Zap size={12} className="fill-yellow-400 text-yellow-400" />}</button>
+            </div>
+            <div className="mt-3">
+                {isAiLoading ? <div className="flex items-center justify-center py-2 gap-2"><div className="animate-spin rounded-full h-4 w-4 border-b-2 border-purple-600"></div><span className="text-xs text-gray-500">Denke nach...</span></div> : aiFeedback ? <div className="text-sm text-gray-700 bg-gray-50 p-3 rounded border border-gray-100 whitespace-pre-line">{aiFeedback}</div> : <p className="text-xs text-gray-400 text-center">Lasse dein Training von der KI analysieren.</p>}
+            </div>
+        </div>
+      </div>
+    </div>
+  );
+}
